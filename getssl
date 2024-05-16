@@ -908,7 +908,7 @@ check_getssl_upgrade() { # check if a more recent release is available
     error_exit "problem installing new version while updating, check permissions"
   fi
 
-  check=$(bash "$0" -U -v)
+  check=$($SHELL "$0" -U -v)
   release_tag_upper=$(echo "$release_tag" | tr "[:lower:]" "[:upper:]")
   if [[ "$check" != "getssl ${release_tag_upper}" ]]; then
     info "problem running new version, rolling back to old version"
@@ -3668,7 +3668,7 @@ if [[ ${_CHECK_ALL} -eq 1 ]]; then
   for dir in "${DOMAIN_STORAGE}"/*; do
     if [[ -d "$dir" ]]; then
       debug "Checking $dir"
-      cmd="$0 -U" # No update checks when calling recursively
+      cmd="$SHELL $0 -U" # No update checks when calling recursively
       if [[ ${_USE_DEBUG} -eq 1 ]]; then
         cmd="$cmd -d"
       fi
