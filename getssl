@@ -3936,23 +3936,6 @@ else
 fi
 debug "created SAN list = $SANLIST"
 
-# check if private key alg has changed from RSA to EC (or vice versa)
-if [[ "$DUAL_RSA_ECDSA" == "false" ]] && [[ -s "$DOMAIN_DIR/${DOMAIN}.key" ]]; then
-  case "${PRIVATE_KEY_ALG}" in
-    rsa)
-      if grep -q -- "-----BEGIN EC PRIVATE KEY-----" "$DOMAIN_DIR/${DOMAIN}.key"; then
-        rm -f "$DOMAIN_DIR/${DOMAIN}.key"
-        _FORCE_RENEW=1
-      fi ;;
-    prime256v1|secp384r1|secp521r1)
-      if grep -q -- "-----BEGIN RSA PRIVATE KEY-----" "$DOMAIN_DIR/${DOMAIN}.key" \
-      || grep -q -- "-----BEGIN PRIVATE KEY-----" "$DOMAIN_DIR/${DOMAIN}.key"; then
-        rm -f "$DOMAIN_DIR/${DOMAIN}.key"
-        _FORCE_RENEW=1
-      fi ;;
-  esac
-fi
-
 # if there is an existing certificate file, check details.
 if [[ -s "$CERT_FILE" ]] && [[ $_SHOW_ACCOUNT_ID -eq 0 ]]; then
   debug "certificate $CERT_FILE exists"
@@ -4011,6 +3994,45 @@ if [[ -s "$CERT_FILE" ]] && [[ $_SHOW_ACCOUNT_ID -eq 0 ]]; then
   fi
 fi
 # end of .... if there is an existing certificate file, check details.
+
+# check if private key alg has changed from RSA to EC (or vice versa)
+if [ "$_FORCE_RENEW" -ne 1 -a "$DUAL_RSA_ECDSA" == "false" -a -s "$DOMAIN_DIR/${DOMAIN}.key" ]; then
+  case "${PRIVATE_KEY_ALG}" in
+    rsa)
+      if grep -q -- "-----BEGIN EC PRIVATE KEY-----" "$DOMAIN_DIR/${DOMAIN}.key"; then
+        info "${DOMAIN}: private key alg has changed from EC to $PRIVATE_KEY_ALG, not reusing old"
+        REUSE_PRIVATE_KEY=false
+        _FORCE_RENEW=1
+      fi ;;
+    prime256v1|secp384r1|secp521r1)
+      if grep -q -- "-----BEGIN RSA PRIVATE KEY-----" "$DOMAIN_DIR/${DOMAIN}.key" \
+      || grep -q -- "-----BEGIN PRIVATE KEY-----" "$DOMAIN_DIR/${DOMAIN}.key"; then
+        info "${DOMAIN}: private key alg has changed from RSA to $PRIVATE_KEY_ALG, not reusing old"
+        REUSE_PRIVATE_KEY=false
+        _FORCE_RENEW=1
+      fi ;;
+  esac
+fi
+
+# check if private key parameters has changed
+if [ "$_FORCE_RENEW" -ne 1 -a "$DUAL_RSA_ECDSA" == "false" -a -s "$DOMAIN_DIR/${DOMAIN}.key" ]; then
+  case "${PRIVATE_KEY_ALG}" in
+    rsa)
+      read -r DOMAIN_KEY_LENGTH_OLD _ < <(openssl pkey -text -noout < "$DOMAIN_DIR/${DOMAIN}.key" |grep -Eo "[0-9]+ bit,")
+      if [ "$DOMAIN_KEY_LENGTH_OLD" -ne "$DOMAIN_KEY_LENGTH" ]; then
+        info "${DOMAIN}: private key length has changed from $DOMAIN_KEY_LENGTH_OLD to $DOMAIN_KEY_LENGTH, not reusing old"
+        REUSE_PRIVATE_KEY=false
+        _FORCE_RENEW=1
+      fi ;;
+    prime256v1|secp384r1|secp521r1)
+      read -r _ _ PRIVATE_KEY_ALG_OLD < <(openssl pkey -text -noout < "$DOMAIN_DIR/${DOMAIN}.key" |grep "^ASN1 OID: ")
+      if [ "$PRIVATE_KEY_ALG_OLD" != "$PRIVATE_KEY_ALG" ]; then
+        info "${DOMAIN}: private key alg has changed from $PRIVATE_KEY_ALG_OLD to $PRIVATE_KEY_ALG, not reusing old"
+        REUSE_PRIVATE_KEY=false
+        _FORCE_RENEW=1
+      fi ;;
+  esac
+fi
 
 if [[ ! -t 0 ]] && [[ "$PREVENT_NON_INTERACTIVE_RENEWAL" = "true" ]] && [[ $_SHOW_ACCOUNT_ID -eq 0 ]]; then
   errmsg="$DOMAIN due for renewal,"
