@@ -698,7 +698,7 @@ check_config() { # check the config files for all obvious errors
   if [[ "$IGNORE_DIRECTORY_DOMAIN" == "true" ]]; then
     read -r -a alldomains <<< "${SANS//[, ]/ }"
   else
-    read -r -a alldomains <<< "$(echo "$DOMAIN,$SANS" | sed "s/,/ /g")"
+    read -r -a alldomains <<< "$DOMAIN ${SANS//[, ]/ }"
   fi
   if [[ -z "${alldomains[*]}" ]]; then
     info "${DOMAIN}: no domains specified"
@@ -1131,9 +1131,9 @@ create_csr() { # create a csr using a given key (if it doesn't already exist)
     debug "domain csr exists at - $csr_file"
     # check all domains in config are in csr
     if [[ "$IGNORE_DIRECTORY_DOMAIN" == "true" ]]; then
-      read -d '\n' -r -a alldomains <<< "$(echo "$SANS" | sed -e 's/ //g; s/,$//; y/,/\n/' | sort -u)"
+      read -r -a alldomains <<< "${SANS//[, ]/ }"
     else
-      read -d '\n' -r -a alldomains <<< "$(echo "$DOMAIN,$SANS" | sed -e 's/,/ /g; s/ $//; y/ /\n/' | sort -u)"
+      read -r -a alldomains <<< "$DOMAIN ${SANS//[, ]/ }"
     fi
     domains_in_csr=$(openssl req -text -noout -in "$csr_file" \
         | sed -n -e 's/^ *Subject: .* CN=\([A-Za-z0-9.-]*\).*$/\1/p; /^ *DNS:.../ { s/ *DNS://g; y/,/\n/; p; }' \
@@ -3396,9 +3396,18 @@ if [[ -s "$DOMAIN_DIR/getssl.cfg" ]]; then
   . "$DOMAIN_DIR/getssl.cfg"
 fi
 
-# Ensure SANS is comma separated by replacing any number of commas or spaces with a single comma
-# shellcheck disable=SC2001
-SANS=$(echo "$SANS" | sed 's/[, ]\+/,/g')
+# Ensure SANS is space separated of IDN encodings
+read -r -a alldomains <<< "${SANS//[, ]/ }"
+SANS=""
+for d in "${alldomains[@]}"; do
+  if [ -n "${d//[A-Za-z0-9.-]/}" ]; then
+    requires idn
+    SANS="$SANS $(idn --quiet -a -- "$d")"
+  else
+    SANS="$SANS $d"
+  fi
+done
+SANS="${SANS:1}"
 
 # from SERVER_TYPE set REMOTE_PORT and REMOTE_EXTRA
 set_server_type
@@ -3692,7 +3701,7 @@ info "Verify each domain"
 if [[ "$IGNORE_DIRECTORY_DOMAIN" == "true" ]]; then
   read -r -a alldomains <<< "${SANS//[, ]/ }"
 else
-  read -r -a alldomains <<< "$(echo "$DOMAIN,$SANS" | sed "s/,/ /g")"
+  read -r -a alldomains <<< "$DOMAIN ${SANS//[, ]/ }"
 fi
 
 # Try again if order creation fails (means check_challenge_completion returned "invalid" - generally DNS failure)
