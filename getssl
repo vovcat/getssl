@@ -505,7 +505,8 @@ cert_install() {  # copy certs to the correct location (creating concatenated fi
     else
       to_location="${DOMAIN_PEM_LOCATION}"
     fi
-    cat "$DOMAIN_DIR/${DOMAIN}.key" "$CERT_FILE" "$CA_CERT" > "$TEMP_DIR/${DOMAIN}.pem"
+    (echo "SANS=\"${SANS//,/ }\""; echo) > "$TEMP_DIR/${DOMAIN}.pem"
+    cat "$DOMAIN_DIR/${DOMAIN}.key" "$CERT_FILE" "$CA_CERT" >> "$TEMP_DIR/${DOMAIN}.pem"
     copy_file_to_location "full key, cert and chain pem" "$TEMP_DIR/${DOMAIN}.pem"  "$to_location"
     if [[ "$DUAL_RSA_ECDSA" == "true" ]]; then
       cat "$DOMAIN_DIR/${DOMAIN}.ec.key" "${CERT_FILE%.*}.ec.crt" "${CA_CERT%.*}.ec.crt" > "$TEMP_DIR/${DOMAIN}.pem.ec"
