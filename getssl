@@ -3509,7 +3509,6 @@ get_os
 requires which
 requires openssl
 requires curl
-requires dig nslookup drill host DNS_CHECK_FUNC
 requires dirname
 requires awk
 requires tr
@@ -3620,7 +3619,9 @@ fi
 if [[ -n "$DNS_CHECK_FUNC" ]]; then
   requires "${DNS_CHECK_FUNC}"
 else
-  requires nslookup drill dig host DNS_CHECK_FUNC
+  # fix mismerge commit b028cb7 which made DNS_CHECK_FUNC
+  # configuration variable ineffective
+  requires dig nslookup drill host DNS_CHECK_FUNC
 fi
 
 # Define defaults for variables not set in the main config.
