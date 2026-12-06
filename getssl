@@ -740,8 +740,8 @@ check_config() { # check the config files for all obvious errors
       DOMAIN_ACL="${ACL[$dn]}"
     fi
 
-    if [[ $VALIDATE_VIA_DNS != "true" ]]; then # using http-01 challenge
-      if [[ -z "${DOMAIN_ACL}" ]]; then
+    if [[ "$d" != "*."* && ($VALIDATE_VIA_DNS != "true" || $FORCE_VALIDATE_IP == "true") ]]; then # using http-01 challenge
+      if [[ $VALIDATE_VIA_DNS != "true" && -z "${DOMAIN_ACL}" ]]; then
         info "${DOMAIN}: ACL location not specified for domain $d in $DOMAIN_DIR/getssl.cfg"
         config_errors=true
       fi
@@ -749,7 +749,8 @@ check_config() { # check the config files for all obvious errors
       # check domain exists using all DNS utilities. DNS_CHECK_OPTIONS may bind IP address or provide TSIG
 
       found_ip=false
-      if [[ -n "$HAS_DIG_OR_DRILL" ]]; then
+      found_ip_list=()
+      if [[ "$found_ip" == "false" && -n "$HAS_DIG_OR_DRILL" ]]; then
         # add +noidnout if idn-domain so search for domain in results works
         DIG_CHECK_OPTIONS="$DNS_CHECK_OPTIONS"
         if [[ ("${d}" == xn--* || "${d}" == *".xn--"* ) && "$DIG_SUPPORTS_NOIDNOUT" == "true" ]]; then
@@ -758,16 +759,26 @@ check_config() { # check the config files for all obvious errors
 
         debug "DNS lookup using $HAS_DIG_OR_DRILL $DIG_CHECK_OPTIONS ${d}"
         # shellcheck disable=SC2086
-        if [[ "$($HAS_DIG_OR_DRILL $DIG_CHECK_OPTIONS -t SOA "${d}" |grep -c -i "^${d}")" -ge 1 ]]; then
+        if [[ "$($HAS_DIG_OR_DRILL $DIG_CHECK_OPTIONS -t A "${d}"|grep -c -i "^${d}")" -ge 1 ]]; then
           found_ip=true
-        elif [[ "$($HAS_DIG_OR_DRILL $DIG_CHECK_OPTIONS -t A "${d}"|grep -c -i "^${d}")" -ge 1 ]]; then
-          found_ip=true
+          if [[ $HAS_DIG_OR_DRILL == *drill* ]]; then
+            found_ip_list=($($HAS_DIG_OR_DRILL $DIG_CHECK_OPTIONS -t A -Q "${d}"))
+          else
+            found_ip_list=($($HAS_DIG_OR_DRILL $DIG_CHECK_OPTIONS -t A +short "${d}"))
+          fi
         elif [[ "$($HAS_DIG_OR_DRILL $DIG_CHECK_OPTIONS -t AAAA "${d}"|grep -c -i "^${d}")" -ge 1 ]]; then
+          found_ip=true
+          if [[ $HAS_DIG_OR_DRILL == *drill* ]]; then
+            found_ip_list=($($HAS_DIG_OR_DRILL $DIG_CHECK_OPTIONS -t AAAA -Q "${d}"))
+          else
+            found_ip_list=($($HAS_DIG_OR_DRILL $DIG_CHECK_OPTIONS -t AAAA +short "${d}"))
+          fi
+        elif [[ "$($HAS_DIG_OR_DRILL $DIG_CHECK_OPTIONS -t SOA "${d}" |grep -c -i "^${d}")" -ge 1 ]]; then
           found_ip=true
         fi
       fi
 
-      if [[ "$HAS_HOST" == "true" ]]; then
+      if [[ "$found_ip" == "false" && "$HAS_HOST" == "true" ]]; then
         debug "DNS lookup using host $DNS_CHECK_OPTIONS ${d}"
         # shellcheck disable=SC2086
         if [[ "$(host $DNS_CHECK_OPTIONS "${d}" |grep -c -i "^${d}")" -ge 1 ]]; then
@@ -775,7 +786,7 @@ check_config() { # check the config files for all obvious errors
         fi
       fi
 
-      if [[ "$HAS_NSLOOKUP" == "true" ]]; then
+      if [[ "$found_ip" == "false" && "$HAS_NSLOOKUP" == "true" ]]; then
         debug "DNS lookup using nslookup $DNS_CHECK_OPTIONS -query AAAA ${d}"
         # shellcheck disable=SC2086
         if [[ "$(nslookup $DNS_CHECK_OPTIONS -query=AAAA "${d}"|grep -c -i "^${d}.*has AAAA address")" -ge 1 ]]; then
@@ -787,11 +798,30 @@ check_config() { # check the config files for all obvious errors
         fi
       fi
 
-      if [[ "$found_ip" == "false" ]]; then
+      if [[ $FORCE_VALIDATE_IP = "true" && -n $FORCE_VALIDATE_IP_TARGETS ]]; then
+        debug "DNS check FORCE_VALIDATE_IP_TARGETS for ${d}: (${found_ip_list[*]}) vs (${FORCE_VALIDATE_IP_TARGETS[*]})"
+        found_ip=false
+        for i in "${found_ip_list[@]}"; do
+          for j in "${FORCE_VALIDATE_IP_TARGETS[@]}"; do
+            if [ $i = $j ]; then
+              #debug "DNS check FORCE_VALIDATE_IP_TARGETS for ${d}: found $i = $j"
+              found_ip=true
+              break
+            fi
+          done
+          [ $found_ip = true ] && break
+        done
+        if [[ "$found_ip" == "false" ]]; then
+          info "${DOMAIN}: DNS address list (${found_ip_list[*]}) does not match FORCE_VALIDATE_IP_TARGETS=(${FORCE_VALIDATE_IP_TARGETS[*]}) for $d"
+          config_errors=true
+        fi
+      fi
+
+      if [[ "$config_errors" == "false" && "$found_ip" == "false" ]]; then
         info "${DOMAIN}: DNS lookup failed for $d"
         config_errors=true
       fi
-    fi # end using dns-01 challenge
+    fi # end using http-01 challenge
     ((dn++))
   done
 
@@ -1654,7 +1684,7 @@ get_auth_dns() { # get the authoritative dns server for a domain (sets primary_n
 
       # Nameservers from SOA +trace includes root and all intermediate servers, so just use all the ones with the same domain as the last name server
       # i.e. if we have root, google, duckdns1, duckdns2 then return all the duckdns servers
-      ns_domain=${ns_servers[${#ns_servers[@]} -1 ]#*.}
+      ns_domain="${ns_servers[${#ns_servers[@]} -1 ]#*.}"
       all_auth_dns_servers=""
       for i in "${ns_servers[@]}"; do
         if [[ $i =~ $ns_domain ]]; then
@@ -1789,6 +1819,7 @@ get_auth_dns() { # get the authoritative dns server for a domain (sets primary_n
   # This means getssl cannot check that the DNS record has been updated on the primary name server
   info "Warning: Couldn't find primary DNS server - please set PUBLIC_DNS_SERVER or AUTH_DNS_SERVER in config"
   info "This means getssl cannot check the DNS entry has been updated"
+  return 1
 }
 
 get_certificate() { # get certificate for csr, if all domains validated.
